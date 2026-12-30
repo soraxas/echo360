@@ -201,6 +201,7 @@ class EchoCloudVideos(EchoVideos):
         alternative_feeds,
         skip_video_on_error=True,
         skip_video_discovery=False,
+        alternative_feed_only=False,
     ):
         assert videos_json is not None
         self._driver = driver
@@ -217,6 +218,7 @@ class EchoCloudVideos(EchoVideos):
                         hostname,
                         alternative_feeds,
                         skip_video_discovery=skip_video_discovery,
+                        alternative_feed_only=alternative_feed_only,
                     )
                 )
             except Exception:
@@ -237,7 +239,13 @@ class EchoCloudVideo(EchoVideo):
         return "{}/lesson/{}/classroom".format(self.hostname, self.video_id)
 
     def __init__(
-        self, video_json, driver, hostname, alternative_feeds, skip_video_discovery=False
+        self,
+        video_json,
+        driver,
+        hostname,
+        alternative_feeds,
+        skip_video_discovery=False,
+        alternative_feed_only=False,
     ):
         self.hostname = hostname
         self._driver = driver
@@ -245,6 +253,7 @@ class EchoCloudVideo(EchoVideo):
         self.is_multipart_video = False
         self.sub_videos = [self]
         self.download_alternative_feeds = alternative_feeds
+        self.alternative_feed_only = alternative_feed_only
         if "lessons" in video_json:
             # IS a multi-part lesson.
             self.sub_videos = [
@@ -255,6 +264,7 @@ class EchoCloudVideo(EchoVideo):
                     group_name=video_json["groupInfo"]["name"],
                     alternative_feeds=alternative_feeds,
                     skip_video_discovery=skip_video_discovery,
+                    alternative_feed_only=alternative_feed_only,
                 )
                 for sub_video_json in video_json["lessons"]
             ]
@@ -286,6 +296,22 @@ class EchoCloudVideo(EchoVideo):
         self._date = self.get_date(video_json)
         self._title = video_json["lesson"]["lesson"]["name"]
 
+    @staticmethod
+    def _select_feeds(urls, alternative_feeds=False, alternative_feed_only=False):
+        if not isinstance(urls, list):
+            urls = [urls]
+        if not urls:
+            return []
+        if alternative_feed_only:
+            if len(urls) > 1:
+                return [(urls[1], 2)]
+            print(" >> Only one video feed found; downloading it as feed 1.")
+            return [(urls[0], 1)]
+        if not alternative_feeds:
+            # download_alternative_feeds defaults to False, slice to include only the first one
+            return [(urls[0], None)]
+        return [(url, index + 1) for index, url in enumerate(urls)]
+
     def download(self, output_dir, filename, pool_size=50):
         print("")
         print("-" * 60)
@@ -298,22 +324,18 @@ class EchoCloudVideo(EchoVideo):
         for cookie in self._driver.get_cookies():
             session.cookies.set(cookie["name"], cookie["value"])
 
-        urls = self.url
-        if not isinstance(urls, list):
-            urls = [urls]
-
-        if not self.download_alternative_feeds:
-            # download_alternative_feeds defaults to False, slice to include only the first one
-            urls = urls[:1]
+        feeds = self._select_feeds(
+            self.url,
+            alternative_feeds=self.download_alternative_feeds,
+            alternative_feed_only=self.alternative_feed_only,
+        )
 
         final_result = True
-        for counter, single_url in enumerate(urls):
-            if self.download_alternative_feeds:
-                print("- Downloading video feed {}...".format(counter + 1))
+        for single_url, feed_number in feeds:
+            if feed_number is not None:
+                print("- Downloading video feed {}...".format(feed_number))
             new_filename = (
-                (filename + str(counter + 1))
-                if self.download_alternative_feeds
-                else filename
+                filename + str(feed_number) if feed_number is not None else filename
             )
             result = self.download_single(
                 session, single_url, output_dir, new_filename, pool_size
@@ -775,9 +797,15 @@ class EchoCloudSubVideo(EchoCloudVideo):
         group_name,
         alternative_feeds,
         skip_video_discovery=False,
+        alternative_feed_only=False,
     ):
         super(EchoCloudSubVideo, self).__init__(
-            video_json, driver, hostname, alternative_feeds, skip_video_discovery
+            video_json,
+            driver,
+            hostname,
+            alternative_feeds,
+            skip_video_discovery=skip_video_discovery,
+            alternative_feed_only=alternative_feed_only,
         )
         self.group_name = group_name
 

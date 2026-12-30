@@ -151,7 +151,8 @@ def handle_args():
         help="Interactively pick the lectures you want, instead of download all \
                               (default) or based on dates .",
     )
-    parser.add_argument(
+    feed_option = parser.add_mutually_exclusive_group(required=False)
+    feed_option.add_argument(
         "--alternative_feeds",
         "-a",
         action="store_true",
@@ -161,6 +162,15 @@ def handle_args():
                 video feeds, with this option on the downloader will also try to download \
                 the second video, which could be the alternative feed. Might only work on \
                 some 'echo360.org' hosts.",
+    )
+    feed_option.add_argument(
+        "--alternative_feed_only",
+        action="store_true",
+        default=False,
+        dest="alternative_feed_only",
+        help="Download only the second video feed instead of both. If a lecture only \
+                has one feed, that feed is downloaded. Might only work on some \
+                'echo360.org' hosts.",
     )
     parser.add_argument(
         "--transcripts",
@@ -269,6 +279,7 @@ def handle_args():
         args["enable_degbug"],
         not args["auto"],
         args["alternative_feeds"],
+        args["alternative_feed_only"],
         args["echo360cloud"],
         args["persistent_session"],
         args["download_transcripts"],
@@ -292,6 +303,7 @@ def main():
         enable_degbug,
         manual,
         alternative_feeds,
+        alternative_feed_only,
         usingEcho360Cloud,
         persistent_session,
         download_transcripts,
@@ -377,6 +389,7 @@ def main():
             course_hostname,
             alternative_feeds,
             skip_video_discovery=transcripts_only,
+            alternative_feed_only=alternative_feed_only,
         )
     else:
         # import it here for monkey patching gevent, to fix the followings:

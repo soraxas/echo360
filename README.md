@@ -85,6 +85,7 @@ python echo360.py
                   [--password PASSWORD] [--setup-credentials]
                   [--download-phantomjs-binary] [--chrome] [--firefox]
                   [--echo360cloud] [--interactive] [--alternative_feeds]
+                  [--alternative_feed_only]
                   [--transcripts] [--transcripts-only]
                   [--debug] [--auto | --manual]
                   ECHO360_URL
@@ -136,6 +137,11 @@ optional arguments:
                         downloader will also try to download the second
                         video, which could be the alternative feed. Might
                         only work on some 'echo360.org' hosts.
+  --alternative_feed_only
+                        Download only the second video feed instead of both.
+                        If a lecture only has one feed, that feed is
+                        downloaded. Might only work on some 'echo360.org'
+                        hosts.
   --transcripts, -T     Also download each lecture's transcript (as .txt, plus
                         .vtt captions when available) alongside the video.
                         Only supported on echo360 cloud.
@@ -328,6 +334,8 @@ You are in luck! It is now possible to pick a subset of videos to download from 
 ### My lecture has two video feeds, how can I download both of them?
 
 You can add argument `--alternative_feeds` or simply `-a` to download both video feeds.
+To download only the second video feed, use `--alternative_feed_only`. If a lecture
+only has one feed, that feed is downloaded.
 
 ### Technical details
 
