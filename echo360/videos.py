@@ -539,14 +539,22 @@ class EchoCloudVideo(EchoVideo):
             return new_m3u8urls
 
         def from_json_mp4():
-            mp4_files = self.video_json["lesson"]["video"]["media"]["media"]["current"][
-                "primaryFiles"
-            ]
+            current = self.video_json["lesson"]["video"]["media"]["media"]["current"]
+            mp4_files = current["primaryFiles"]
             urls = [obj["s3Url"] for obj in mp4_files]
             if len(urls) == 0:
                 raise ValueError("Cannot find mp4 urls")
             # usually hd is the last one. so we will sort in reverse order
-            return next(reversed(urls))
+            primary_url = next(reversed(urls))
+            if not (self.download_alternative_feeds or self.alternative_feed_only):
+                return primary_url
+            feeds = [primary_url]
+            secondary_urls = [
+                obj["s3Url"] for obj in (current.get("secondaryFiles") or [])
+            ]
+            if len(secondary_urls) > 0:
+                feeds.append(next(reversed(secondary_urls)))
+            return feeds
 
         # try different methods in series, first the preferred ones, then the more
         # obscure ones.
@@ -590,10 +598,10 @@ class EchoCloudVideo(EchoVideo):
         # (e.g. .../s1_av.m3u8, .../s2_av.m3u8, etc.) Probably to refer to
         # different quality?? We will set it to always prefer higher number.
         # Since (from my experiment) the prefixes are always the same, we will
-        # just use text sorting to get the higher number.
+        # sort in reverse order to deterministically get the higher number first.
         # Some university have two different video feeds, use flag `-a` to
         # download both feeds.
-        m3u8urls = list(reversed(m3u8urls))
+        m3u8urls = sorted(m3u8urls, reverse=True)
         return m3u8urls[:2]
 
     _MEDIA_ID_RE = re.compile(r'\\?"mediaId\\?"\s*:\s*\\?"([0-9a-fA-F-]{36})')
