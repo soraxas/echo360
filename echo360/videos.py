@@ -502,9 +502,29 @@ class EchoCloudVideo(EchoVideo):
             # high or low definition.
             # Some university uses hd1 and hd2 for their alternative feeds, use flag `-a`
             # to download both feeds.
-            # Let's prioritise hd over sd, and 1 over 2 (the latter is arbitary)
-            # which happens to be the natual order of letter anyway, so we can simply use sorted.
-            return sorted(urls)[:2]
+            # Group quality variants by feed number, keeping hd over sd for each feed,
+            # then order feeds by number so hd1 comes before hd2.
+            feed_candidates = {}
+            other_urls = []
+            for url in urls:
+                match = re.search(r"(hd|sd)(\d+)\.mp4$", url, re.IGNORECASE)
+                if match is None:
+                    other_urls.append(url)
+                    continue
+                feed_number = int(match.group(2))
+                quality_rank = 0 if match.group(1).lower() == "hd" else 1
+                candidate = (quality_rank, url)
+                if (
+                    feed_number not in feed_candidates
+                    or candidate < feed_candidates[feed_number]
+                ):
+                    feed_candidates[feed_number] = candidate
+            if feed_candidates:
+                return [
+                    feed_candidates[number][1]
+                    for number in sorted(feed_candidates)
+                ][:2]
+            return sorted(other_urls)[:2]
 
         def from_json_m3u8():
             # seems like json would also contain that information so this method tries
@@ -598,10 +618,15 @@ class EchoCloudVideo(EchoVideo):
         # (e.g. .../s1_av.m3u8, .../s2_av.m3u8, etc.) Probably to refer to
         # different quality?? We will set it to always prefer higher number.
         # Since (from my experiment) the prefixes are always the same, we will
-        # sort in reverse order to deterministically get the higher number first.
+        # sort by the numeric stream id in reverse order to deterministically
+        # get the higher number first.
         # Some university have two different video feeds, use flag `-a` to
         # download both feeds.
-        m3u8urls = sorted(m3u8urls, reverse=True)
+        def m3u8_sort_key(url):
+            match = re.search(r"/s(\d+)_av\.m3u8$", url)
+            return (int(match.group(1)) if match else -1, url)
+
+        m3u8urls = sorted(m3u8urls, key=m3u8_sort_key, reverse=True)
         return m3u8urls[:2]
 
     _MEDIA_ID_RE = re.compile(r'\\?"mediaId\\?"\s*:\s*\\?"([0-9a-fA-F-]{36})')

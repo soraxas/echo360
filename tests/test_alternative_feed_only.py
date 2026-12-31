@@ -325,6 +325,108 @@ class DiscoveryTests(unittest.TestCase):
                 [(expected[1], 2)],
             )
 
+    def test_brute_force_m3u8_orders_numeric_stream_ids(self):
+        urls = [
+            self.URL_PREFIX + "s1_av.m3u8",
+            self.URL_PREFIX + "s2_av.m3u8",
+            self.URL_PREFIX + "s9_av.m3u8",
+            self.URL_PREFIX + "s10_av.m3u8",
+        ]
+        page_source = "".join(
+            '<video src="{}"></video>'.format(url)
+            for url in [urls[2], urls[0], urls[3], urls[1]]
+        )
+        video = make_cloud_video(page_source=page_source)
+        discovered = video._loop_find_m3u8_url(self.LESSON_URL)
+        self.assertEqual(
+            discovered,
+            [self.URL_PREFIX + "s10_av.m3u8", self.URL_PREFIX + "s9_av.m3u8"],
+        )
+        self.assertEqual(
+            EchoCloudVideo._select_feeds(discovered),
+            [(self.URL_PREFIX + "s10_av.m3u8", None)],
+        )
+        self.assertEqual(
+            EchoCloudVideo._select_feeds(discovered, alternative_feed_only=True),
+            [(self.URL_PREFIX + "s9_av.m3u8", 2)],
+        )
+
+    def test_brute_force_mp4_groups_quality_variants_into_one_feed(self):
+        for page_urls in (
+            ["hd1.mp4", "sd1.mp4"],
+            ["sd1.mp4", "hd1.mp4"],
+        ):
+            page_source = "".join(
+                '<video src="{}"></video>'.format(self.URL_PREFIX + name)
+                for name in page_urls
+            )
+            video = make_cloud_video(page_source=page_source)
+            discovered = video._loop_find_m3u8_url(self.LESSON_URL)
+            self.assertEqual(discovered, [self.URL_PREFIX + "hd1.mp4"])
+            self.assertEqual(
+                EchoCloudVideo._select_feeds(discovered),
+                [(self.URL_PREFIX + "hd1.mp4", None)],
+            )
+            self.assertEqual(
+                EchoCloudVideo._select_feeds(discovered, alternative_feeds=True),
+                [(self.URL_PREFIX + "hd1.mp4", 1)],
+            )
+            with CaptureStream("stdout") as stdout:
+                selected = EchoCloudVideo._select_feeds(
+                    discovered, alternative_feed_only=True
+                )
+            self.assertEqual(selected, [(self.URL_PREFIX + "hd1.mp4", 1)])
+            self.assertIn("Only one video feed found", stdout.getvalue())
+
+    def test_brute_force_mp4_selects_best_quality_per_feed(self):
+        names = ["sd1.mp4", "hd1.mp4", "sd2.mp4", "hd2.mp4"]
+        page_source = "".join(
+            '<video src="{}"></video>'.format(self.URL_PREFIX + name)
+            for name in [names[2], names[1], names[3], names[0]]
+        )
+        video = make_cloud_video(page_source=page_source)
+        discovered = video._loop_find_m3u8_url(self.LESSON_URL)
+        self.assertEqual(
+            discovered,
+            [self.URL_PREFIX + "hd1.mp4", self.URL_PREFIX + "hd2.mp4"],
+        )
+        self.assertEqual(
+            EchoCloudVideo._select_feeds(discovered),
+            [(self.URL_PREFIX + "hd1.mp4", None)],
+        )
+        self.assertEqual(
+            EchoCloudVideo._select_feeds(discovered, alternative_feeds=True),
+            [(self.URL_PREFIX + "hd1.mp4", 1), (self.URL_PREFIX + "hd2.mp4", 2)],
+        )
+        self.assertEqual(
+            EchoCloudVideo._select_feeds(discovered, alternative_feed_only=True),
+            [(self.URL_PREFIX + "hd2.mp4", 2)],
+        )
+
+    def test_brute_force_mp4_orders_feed_numbers_numerically(self):
+        page_source = "".join(
+            '<video src="{}"></video>'.format(self.URL_PREFIX + name)
+            for name in ["hd10.mp4", "hd2.mp4", "hd1.mp4"]
+        )
+        video = make_cloud_video(page_source=page_source)
+        discovered = video._loop_find_m3u8_url(self.LESSON_URL)
+        self.assertEqual(
+            discovered,
+            [self.URL_PREFIX + "hd1.mp4", self.URL_PREFIX + "hd2.mp4"],
+        )
+
+    def test_brute_force_mp4_unmatched_urls_keep_sorted_fallback(self):
+        page_source = "".join(
+            '<video src="{}"></video>'.format(self.URL_PREFIX + name)
+            for name in ["b.mp4", "c.mp4", "a.mp4"]
+        )
+        video = make_cloud_video(page_source=page_source)
+        discovered = video._loop_find_m3u8_url(self.LESSON_URL)
+        self.assertEqual(
+            discovered,
+            [self.URL_PREFIX + "a.mp4", self.URL_PREFIX + "b.mp4"],
+        )
+
 
 class DownloadFilenameTests(unittest.TestCase):
     def make_video(self, urls, alternative_feeds=False, alternative_feed_only=False):
