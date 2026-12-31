@@ -494,7 +494,7 @@ class EchoCloudVideo(EchoVideo):
 
         def brute_force_get_mp4_url():
             """Forcefully try to find all .mp4 url in the page source"""
-            urls = brute_force_get_url(suffix="mp4")
+            urls = sorted(brute_force_get_url(suffix="mp4"))
             if len(urls) == 0:
                 raise Exception("None were found.")
             # in many cases, there would be urls in the format of http://xxx.{hd1,hd2,sd1,sd2}
@@ -502,15 +502,18 @@ class EchoCloudVideo(EchoVideo):
             # high or low definition.
             # Some university uses hd1 and hd2 for their alternative feeds, use flag `-a`
             # to download both feeds.
+            # Only group quality variants when every candidate follows that pattern;
+            # mixed pages keep the original sorted fallback.
+            matches = [
+                re.search(r"(hd|sd)(\d+)\.mp4$", url, re.IGNORECASE)
+                for url in urls
+            ]
+            if not all(matches):
+                return urls[:2]
             # Group quality variants by feed number, keeping hd over sd for each feed,
             # then order feeds by number so hd1 comes before hd2.
             feed_candidates = {}
-            other_urls = []
-            for url in urls:
-                match = re.search(r"(hd|sd)(\d+)\.mp4$", url, re.IGNORECASE)
-                if match is None:
-                    other_urls.append(url)
-                    continue
+            for url, match in zip(urls, matches):
                 feed_number = int(match.group(2))
                 quality_rank = 0 if match.group(1).lower() == "hd" else 1
                 candidate = (quality_rank, url)
@@ -519,12 +522,10 @@ class EchoCloudVideo(EchoVideo):
                     or candidate < feed_candidates[feed_number]
                 ):
                     feed_candidates[feed_number] = candidate
-            if feed_candidates:
-                return [
-                    feed_candidates[number][1]
-                    for number in sorted(feed_candidates)
-                ][:2]
-            return sorted(other_urls)[:2]
+            return [
+                feed_candidates[number][1]
+                for number in sorted(feed_candidates)
+            ][:2]
 
         def from_json_m3u8():
             # seems like json would also contain that information so this method tries

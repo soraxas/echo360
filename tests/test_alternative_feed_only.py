@@ -427,6 +427,45 @@ class DiscoveryTests(unittest.TestCase):
             [self.URL_PREFIX + "a.mp4", self.URL_PREFIX + "b.mp4"],
         )
 
+    def test_brute_force_mp4_mixed_page_keeps_sorted_fallback(self):
+        for page_urls in (
+            ["hd1.mp4", "slides.mp4"],
+            ["slides.mp4", "hd1.mp4"],
+        ):
+            page_source = "".join(
+                '<video src="{}"></video>'.format(self.URL_PREFIX + name)
+                for name in page_urls
+            )
+            video = make_cloud_video(page_source=page_source)
+            discovered = video._loop_find_m3u8_url(self.LESSON_URL)
+            self.assertEqual(
+                discovered,
+                [self.URL_PREFIX + "hd1.mp4", self.URL_PREFIX + "slides.mp4"],
+            )
+            self.assertEqual(
+                EchoCloudVideo._select_feeds(discovered),
+                [(self.URL_PREFIX + "hd1.mp4", None)],
+            )
+            self.assertEqual(
+                EchoCloudVideo._select_feeds(discovered, alternative_feeds=True),
+                [
+                    (self.URL_PREFIX + "hd1.mp4", 1),
+                    (self.URL_PREFIX + "slides.mp4", 2),
+                ],
+            )
+
+    def test_brute_force_mp4_mixed_page_with_numbered_feeds_keeps_base_order(self):
+        page_source = "".join(
+            '<video src="{}"></video>'.format(self.URL_PREFIX + name)
+            for name in ["hd2.mp4", "slides.mp4", "hd1.mp4"]
+        )
+        video = make_cloud_video(page_source=page_source)
+        discovered = video._loop_find_m3u8_url(self.LESSON_URL)
+        self.assertEqual(
+            discovered,
+            [self.URL_PREFIX + "hd1.mp4", self.URL_PREFIX + "hd2.mp4"],
+        )
+
 
 class DownloadFilenameTests(unittest.TestCase):
     def make_video(self, urls, alternative_feeds=False, alternative_feed_only=False):
