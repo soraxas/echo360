@@ -198,7 +198,7 @@ class EchoCloudVideos(EchoVideos):
         videos_json,
         driver,
         hostname,
-        alternative_feeds,
+        feeds=None,
         skip_video_on_error=True,
         skip_video_discovery=False,
     ):
@@ -215,7 +215,7 @@ class EchoCloudVideos(EchoVideos):
                         video_json,
                         self._driver,
                         hostname,
-                        alternative_feeds,
+                        feeds=feeds,
                         skip_video_discovery=skip_video_discovery,
                     )
                 )
@@ -237,14 +237,19 @@ class EchoCloudVideo(EchoVideo):
         return "{}/lesson/{}/classroom".format(self.hostname, self.video_id)
 
     def __init__(
-        self, video_json, driver, hostname, alternative_feeds, skip_video_discovery=False
+        self,
+        video_json,
+        driver,
+        hostname,
+        feeds=None,
+        skip_video_discovery=False,
     ):
         self.hostname = hostname
         self._driver = driver
         self.video_json = video_json
         self.is_multipart_video = False
         self.sub_videos = [self]
-        self.download_alternative_feeds = alternative_feeds
+        self.feeds = feeds
         if "lessons" in video_json:
             # IS a multi-part lesson.
             self.sub_videos = [
@@ -253,7 +258,7 @@ class EchoCloudVideo(EchoVideo):
                     driver,
                     hostname,
                     group_name=video_json["groupInfo"]["name"],
-                    alternative_feeds=alternative_feeds,
+                    feeds=feeds,
                     skip_video_discovery=skip_video_discovery,
                 )
                 for sub_video_json in video_json["lessons"]
@@ -286,6 +291,24 @@ class EchoCloudVideo(EchoVideo):
         self._date = self.get_date(video_json)
         self._title = video_json["lesson"]["lesson"]["name"]
 
+    @staticmethod
+    def _select_feeds(urls, feeds=None):
+        if not urls:
+            return []
+        if not isinstance(urls, list):
+            urls = [urls]
+        if feeds is None:
+            return [(urls[0], None)]
+        if feeds == (2,) and len(urls) == 1:
+            print(" >> Only one video feed found; downloading it as feed 1.")
+            return [(urls[0], 1)]
+        if feeds == "all":
+            return [(url, index + 1) for index, url in enumerate(urls)]
+        missing = [number for number in feeds if number > len(urls)]
+        if missing:
+            print(" >> Video feeds not available: {}.".format(missing))
+        return [(urls[number - 1], number) for number in feeds if number <= len(urls)]
+
     def download(self, output_dir, filename, pool_size=50):
         print("")
         print("-" * 60)
@@ -298,22 +321,14 @@ class EchoCloudVideo(EchoVideo):
         for cookie in self._driver.get_cookies():
             session.cookies.set(cookie["name"], cookie["value"])
 
-        urls = self.url
-        if not isinstance(urls, list):
-            urls = [urls]
+        feeds = self._select_feeds(self.url, self.feeds)
 
-        if not self.download_alternative_feeds:
-            # download_alternative_feeds defaults to False, slice to include only the first one
-            urls = urls[:1]
-
-        final_result = True
-        for counter, single_url in enumerate(urls):
-            if self.download_alternative_feeds:
-                print("- Downloading video feed {}...".format(counter + 1))
+        final_result = bool(feeds)
+        for single_url, feed_number in feeds:
+            if feed_number is not None:
+                print("- Downloading video feed {}...".format(feed_number))
             new_filename = (
-                (filename + str(counter + 1))
-                if self.download_alternative_feeds
-                else filename
+                filename + str(feed_number) if feed_number is not None else filename
             )
             result = self.download_single(
                 session, single_url, output_dir, new_filename, pool_size
@@ -472,7 +487,7 @@ class EchoCloudVideo(EchoVideo):
 
         def brute_force_get_mp4_url():
             """Forcefully try to find all .mp4 url in the page source"""
-            urls = brute_force_get_url(suffix="mp4")
+            urls = sorted(brute_force_get_url(suffix="mp4"))
             if len(urls) == 0:
                 raise Exception("None were found.")
             # in many cases, there would be urls in the format of http://xxx.{hd1,hd2,sd1,sd2}
@@ -480,9 +495,30 @@ class EchoCloudVideo(EchoVideo):
             # high or low definition.
             # Some university uses hd1 and hd2 for their alternative feeds, use flag `-a`
             # to download both feeds.
-            # Let's prioritise hd over sd, and 1 over 2 (the latter is arbitary)
-            # which happens to be the natual order of letter anyway, so we can simply use sorted.
-            return sorted(urls)[:2]
+            # Only group quality variants when every candidate follows that pattern;
+            # mixed pages keep the original sorted fallback.
+            matches = [
+                re.search(r"(hd|sd)(\d+)\.mp4$", url, re.IGNORECASE)
+                for url in urls
+            ]
+            if not all(matches):
+                return urls
+            # Group quality variants by feed number, keeping hd over sd for each feed,
+            # then order feeds by number so hd1 comes before hd2.
+            feed_candidates = {}
+            for url, match in zip(urls, matches):
+                feed_number = int(match.group(2))
+                quality_rank = 0 if match.group(1).lower() == "hd" else 1
+                candidate = (quality_rank, url)
+                if (
+                    feed_number not in feed_candidates
+                    or candidate < feed_candidates[feed_number]
+                ):
+                    feed_candidates[feed_number] = candidate
+            return [
+                feed_candidates[number][1]
+                for number in sorted(feed_candidates)
+            ]
 
         def from_json_m3u8():
             # seems like json would also contain that information so this method tries
@@ -517,14 +553,20 @@ class EchoCloudVideo(EchoVideo):
             return new_m3u8urls
 
         def from_json_mp4():
-            mp4_files = self.video_json["lesson"]["video"]["media"]["media"]["current"][
-                "primaryFiles"
-            ]
+            current = self.video_json["lesson"]["video"]["media"]["media"]["current"]
+            mp4_files = current["primaryFiles"]
             urls = [obj["s3Url"] for obj in mp4_files]
             if len(urls) == 0:
                 raise ValueError("Cannot find mp4 urls")
             # usually hd is the last one. so we will sort in reverse order
-            return next(reversed(urls))
+            primary_url = next(reversed(urls))
+            feeds = [primary_url]
+            secondary_urls = [
+                obj["s3Url"] for obj in (current.get("secondaryFiles") or [])
+            ]
+            if len(secondary_urls) > 0:
+                feeds.append(next(reversed(secondary_urls)))
+            return feeds
 
         # try different methods in series, first the preferred ones, then the more
         # obscure ones.
@@ -568,11 +610,16 @@ class EchoCloudVideo(EchoVideo):
         # (e.g. .../s1_av.m3u8, .../s2_av.m3u8, etc.) Probably to refer to
         # different quality?? We will set it to always prefer higher number.
         # Since (from my experiment) the prefixes are always the same, we will
-        # just use text sorting to get the higher number.
+        # sort by the numeric stream id in reverse order to deterministically
+        # get the higher number first.
         # Some university have two different video feeds, use flag `-a` to
         # download both feeds.
-        m3u8urls = list(reversed(m3u8urls))
-        return m3u8urls[:2]
+        def m3u8_sort_key(url):
+            match = re.search(r"/s(\d+)_av\.m3u8$", url)
+            return (int(match.group(1)) if match else -1, url)
+
+        m3u8urls = sorted(m3u8urls, key=m3u8_sort_key, reverse=True)
+        return m3u8urls
 
     _MEDIA_ID_RE = re.compile(r'\\?"mediaId\\?"\s*:\s*\\?"([0-9a-fA-F-]{36})')
     _CAPTIONS_VTT_RE = re.compile(r'https://captions\.[^"\'\s\\]+?\.vtt')
@@ -773,11 +820,15 @@ class EchoCloudSubVideo(EchoCloudVideo):
         driver,
         hostname,
         group_name,
-        alternative_feeds,
+        feeds=None,
         skip_video_discovery=False,
     ):
         super(EchoCloudSubVideo, self).__init__(
-            video_json, driver, hostname, alternative_feeds, skip_video_discovery
+            video_json,
+            driver,
+            hostname,
+            feeds=feeds,
+            skip_video_discovery=skip_video_discovery,
         )
         self.group_name = group_name
 
