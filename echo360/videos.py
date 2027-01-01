@@ -198,10 +198,9 @@ class EchoCloudVideos(EchoVideos):
         videos_json,
         driver,
         hostname,
-        alternative_feeds,
+        feeds=None,
         skip_video_on_error=True,
         skip_video_discovery=False,
-        alternative_feed_only=False,
     ):
         assert videos_json is not None
         self._driver = driver
@@ -216,9 +215,8 @@ class EchoCloudVideos(EchoVideos):
                         video_json,
                         self._driver,
                         hostname,
-                        alternative_feeds,
+                        feeds=feeds,
                         skip_video_discovery=skip_video_discovery,
-                        alternative_feed_only=alternative_feed_only,
                     )
                 )
             except Exception:
@@ -243,17 +241,15 @@ class EchoCloudVideo(EchoVideo):
         video_json,
         driver,
         hostname,
-        alternative_feeds,
+        feeds=None,
         skip_video_discovery=False,
-        alternative_feed_only=False,
     ):
         self.hostname = hostname
         self._driver = driver
         self.video_json = video_json
         self.is_multipart_video = False
         self.sub_videos = [self]
-        self.download_alternative_feeds = alternative_feeds
-        self.alternative_feed_only = alternative_feed_only
+        self.feeds = feeds
         if "lessons" in video_json:
             # IS a multi-part lesson.
             self.sub_videos = [
@@ -262,9 +258,8 @@ class EchoCloudVideo(EchoVideo):
                     driver,
                     hostname,
                     group_name=video_json["groupInfo"]["name"],
-                    alternative_feeds=alternative_feeds,
+                    feeds=feeds,
                     skip_video_discovery=skip_video_discovery,
-                    alternative_feed_only=alternative_feed_only,
                 )
                 for sub_video_json in video_json["lessons"]
             ]
@@ -297,20 +292,22 @@ class EchoCloudVideo(EchoVideo):
         self._title = video_json["lesson"]["lesson"]["name"]
 
     @staticmethod
-    def _select_feeds(urls, alternative_feeds=False, alternative_feed_only=False):
-        if not isinstance(urls, list):
-            urls = [urls]
+    def _select_feeds(urls, feeds=None):
         if not urls:
             return []
-        if alternative_feed_only:
-            if len(urls) > 1:
-                return [(urls[1], 2)]
+        if not isinstance(urls, list):
+            urls = [urls]
+        if feeds is None:
+            return [(urls[0], None)]
+        if feeds == (2,) and len(urls) == 1:
             print(" >> Only one video feed found; downloading it as feed 1.")
             return [(urls[0], 1)]
-        if not alternative_feeds:
-            # download_alternative_feeds defaults to False, slice to include only the first one
-            return [(urls[0], None)]
-        return [(url, index + 1) for index, url in enumerate(urls)]
+        if feeds == "all":
+            return [(url, index + 1) for index, url in enumerate(urls)]
+        missing = [number for number in feeds if number > len(urls)]
+        if missing:
+            print(" >> Video feeds not available: {}.".format(missing))
+        return [(urls[number - 1], number) for number in feeds if number <= len(urls)]
 
     def download(self, output_dir, filename, pool_size=50):
         print("")
@@ -324,13 +321,9 @@ class EchoCloudVideo(EchoVideo):
         for cookie in self._driver.get_cookies():
             session.cookies.set(cookie["name"], cookie["value"])
 
-        feeds = self._select_feeds(
-            self.url,
-            alternative_feeds=self.download_alternative_feeds,
-            alternative_feed_only=self.alternative_feed_only,
-        )
+        feeds = self._select_feeds(self.url, self.feeds)
 
-        final_result = True
+        final_result = bool(feeds)
         for single_url, feed_number in feeds:
             if feed_number is not None:
                 print("- Downloading video feed {}...".format(feed_number))
@@ -509,7 +502,7 @@ class EchoCloudVideo(EchoVideo):
                 for url in urls
             ]
             if not all(matches):
-                return urls[:2]
+                return urls
             # Group quality variants by feed number, keeping hd over sd for each feed,
             # then order feeds by number so hd1 comes before hd2.
             feed_candidates = {}
@@ -525,7 +518,7 @@ class EchoCloudVideo(EchoVideo):
             return [
                 feed_candidates[number][1]
                 for number in sorted(feed_candidates)
-            ][:2]
+            ]
 
         def from_json_m3u8():
             # seems like json would also contain that information so this method tries
@@ -567,8 +560,6 @@ class EchoCloudVideo(EchoVideo):
                 raise ValueError("Cannot find mp4 urls")
             # usually hd is the last one. so we will sort in reverse order
             primary_url = next(reversed(urls))
-            if not (self.download_alternative_feeds or self.alternative_feed_only):
-                return primary_url
             feeds = [primary_url]
             secondary_urls = [
                 obj["s3Url"] for obj in (current.get("secondaryFiles") or [])
@@ -628,7 +619,7 @@ class EchoCloudVideo(EchoVideo):
             return (int(match.group(1)) if match else -1, url)
 
         m3u8urls = sorted(m3u8urls, key=m3u8_sort_key, reverse=True)
-        return m3u8urls[:2]
+        return m3u8urls
 
     _MEDIA_ID_RE = re.compile(r'\\?"mediaId\\?"\s*:\s*\\?"([0-9a-fA-F-]{36})')
     _CAPTIONS_VTT_RE = re.compile(r'https://captions\.[^"\'\s\\]+?\.vtt')
@@ -829,17 +820,15 @@ class EchoCloudSubVideo(EchoCloudVideo):
         driver,
         hostname,
         group_name,
-        alternative_feeds,
+        feeds=None,
         skip_video_discovery=False,
-        alternative_feed_only=False,
     ):
         super(EchoCloudSubVideo, self).__init__(
             video_json,
             driver,
             hostname,
-            alternative_feeds,
+            feeds=feeds,
             skip_video_discovery=skip_video_discovery,
-            alternative_feed_only=alternative_feed_only,
         )
         self.group_name = group_name
 

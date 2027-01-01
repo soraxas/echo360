@@ -84,8 +84,7 @@ python echo360.py
                   [--before-date BEFORE_DATE(YYYY-MM-DD] [--unikey UNIKEY]
                   [--password PASSWORD] [--setup-credentials]
                   [--download-phantomjs-binary] [--chrome] [--firefox]
-                  [--echo360cloud] [--interactive] [--alternative_feeds]
-                  [--alternative_feed_only]
+                  [--echo360cloud] [--interactive] [--feeds FEEDS | --alternative_feeds]
                   [--transcripts] [--transcripts-only]
                   [--debug] [--auto | --manual]
                   ECHO360_URL
@@ -131,17 +130,10 @@ optional arguments:
                         must have geckodriver installed in your PATH.
   --interactive, -i     Interactively pick the lectures you want, instead of
                         download all (default) or based on dates .
+  --feeds FEEDS         Select video feeds by number (e.g. 2, 1,2) or all.
+                        Defaults to feed 1.
   --alternative_feeds, -a
-                        Download first two video feeds. Since some university
-                        have multiple video feeds, with this option on the
-                        downloader will also try to download the second
-                        video, which could be the alternative feed. Might
-                        only work on some 'echo360.org' hosts.
-  --alternative_feed_only
-                        Download only the second video feed instead of both.
-                        If a lecture only has one feed, that feed is
-                        downloaded. Might only work on some 'echo360.org'
-                        hosts.
+                        Alias for --feeds 1,2.
   --transcripts, -T     Also download each lecture's transcript (as .txt, plus
                         .vtt captions when available) alongside the video.
                         Only supported on echo360 cloud.
@@ -333,9 +325,11 @@ You are in luck! It is now possible to pick a subset of videos to download from 
 
 ### My lecture has two video feeds, how can I download both of them?
 
-You can add argument `--alternative_feeds` or simply `-a` to download both video feeds.
-To download only the second video feed, use `--alternative_feed_only`. If a lecture
-only has one feed, that feed is downloaded.
+Use `--feeds 1,2` (or the existing `--alternative_feeds` / `-a`) for the first two feeds.
+Use `--feeds 2` for only the second feed, or `--feeds all` for all discovered feeds.
+If a lecture has only one feed, `--feeds 2` downloads it instead.
+Explicit selections use numbered filenames; omitting the option keeps the existing unnumbered filename.
+Only available requested feeds are downloaded. Feed selection applies to Echo360 Cloud.
 
 ### Technical details
 

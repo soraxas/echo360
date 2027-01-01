@@ -16,9 +16,8 @@ class EchoCourse(object):
         self,
         uuid,
         hostname=None,
-        alternative_feeds=False,
+        feeds=None,
         skip_video_discovery=False,
-        alternative_feed_only=False,
     ):
         self._course_id = None
         self._skip_video_discovery = skip_video_discovery
@@ -26,8 +25,7 @@ class EchoCourse(object):
         self._uuid = uuid
         self._videos = None
         self._driver = None
-        self._alternative_feeds = alternative_feeds
-        self._alternative_feed_only = alternative_feed_only
+        self._feeds = feeds
         if hostname is None:
             self._hostname = "https://view.streaming.sydney.edu.au:8443"
         else:
@@ -151,9 +149,8 @@ class EchoCloudCourse(EchoCourse):
                     videos_json,
                     self._driver,
                     self.hostname,
-                    self._alternative_feeds,
+                    feeds=self._feeds,
                     skip_video_discovery=self._skip_video_discovery,
-                    alternative_feed_only=self._alternative_feed_only,
                 )
             # except KeyError as e:
             #     print("Unable to parse course videos from JSON (course_data)")

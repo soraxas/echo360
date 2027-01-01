@@ -62,24 +62,7 @@ def parse_cli(*extra_args):
 
 
 def feed_flags_from_args(args):
-    (
-        _course_url,
-        _course_hostname,
-        _output_path,
-        _after_date,
-        _before_date,
-        _username,
-        _password,
-        _setup_credential,
-        _download_binary,
-        _webdriver_to_use,
-        _interactive_mode,
-        _enable_debug,
-        _manual,
-        alternative_feeds,
-        alternative_feed_only,
-    ) = args[:15]
-    return alternative_feeds, alternative_feed_only
+    return args[13]
 
 
 def make_video_json(primary_urls, secondary_urls=None):
@@ -98,15 +81,13 @@ def make_video_json(primary_urls, secondary_urls=None):
 def make_cloud_video(
     video_json=None,
     page_source="",
-    alternative_feeds=False,
-    alternative_feed_only=False,
+    feeds=None,
 ):
     video = EchoCloudVideo.__new__(EchoCloudVideo)
     video._driver = FakeDriver(page_source=page_source)
     video.video_json = video_json or {}
     video.hostname = "https://echo360.org"
-    video.download_alternative_feeds = alternative_feeds
-    video.alternative_feed_only = alternative_feed_only
+    video.feeds = feeds
     return video
 
 
@@ -123,23 +104,23 @@ def download_and_get_calls(test_case, video, filename="Lecture 1 [title]"):
 
 class CliParsingTests(unittest.TestCase):
     def test_defaults(self):
-        self.assertEqual(feed_flags_from_args(parse_cli()), (False, False))
+        self.assertEqual(feed_flags_from_args(parse_cli()), None)
 
     def test_alternative_feeds_long_and_short(self):
         self.assertEqual(
-            feed_flags_from_args(parse_cli("--alternative_feeds")), (True, False)
+            feed_flags_from_args(parse_cli("--alternative_feeds")), (1, 2)
         )
-        self.assertEqual(feed_flags_from_args(parse_cli("-a")), (True, False))
+        self.assertEqual(feed_flags_from_args(parse_cli("-a")), (1, 2))
 
     def test_alternative_feed_only(self):
         self.assertEqual(
-            feed_flags_from_args(parse_cli("--alternative_feed_only")), (False, True)
+            feed_flags_from_args(parse_cli("--feeds", "2")), (2,)
         )
 
     def test_alternative_feed_flags_are_mutually_exclusive(self):
         with CaptureStream("stderr") as stderr:
             with self.assertRaises(SystemExit) as ctx:
-                parse_cli("--alternative_feeds", "--alternative_feed_only")
+                parse_cli("--alternative_feeds", "--feeds", "2")
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("not allowed with argument", stderr.getvalue())
 
@@ -163,13 +144,13 @@ class CoursePlumbingTests(unittest.TestCase):
             course = FakeCloudCourse(
                 "00000000-0000-0000-0000-000000000000",
                 "https://echo360.org",
-                alternative_feed_only=True,
+                feeds=(2,),
             )
             course.set_driver(object())
             course.get_videos()
         finally:
             course_module.EchoCloudVideos = original
-        self.assertTrue(recorded["kwargs"]["alternative_feed_only"])
+        self.assertTrue(recorded["kwargs"]["feeds"])
 
 
 class FeedSelectionTests(unittest.TestCase):
@@ -182,21 +163,21 @@ class FeedSelectionTests(unittest.TestCase):
     def test_alternative_feeds_selects_both_numbered_feeds(self):
         self.assertEqual(
             EchoCloudVideo._select_feeds(
-                ["https://x/hd1.mp4", "https://x/hd2.mp4"], alternative_feeds=True
+                ["https://x/hd1.mp4", "https://x/hd2.mp4"], feeds=(1, 2)
             ),
             [("https://x/hd1.mp4", 1), ("https://x/hd2.mp4", 2)],
         )
 
     def test_alternative_feeds_preserves_single_feed_numbering(self):
         self.assertEqual(
-            EchoCloudVideo._select_feeds("https://x/hd1.mp4", alternative_feeds=True),
+            EchoCloudVideo._select_feeds("https://x/hd1.mp4", feeds=(1, 2)),
             [("https://x/hd1.mp4", 1)],
         )
 
     def test_alternative_feed_only_selects_second_feed(self):
         self.assertEqual(
             EchoCloudVideo._select_feeds(
-                ["https://x/hd1.mp4", "https://x/hd2.mp4"], alternative_feed_only=True
+                ["https://x/hd1.mp4", "https://x/hd2.mp4"], feeds=(2,)
             ),
             [("https://x/hd2.mp4", 2)],
         )
@@ -204,7 +185,7 @@ class FeedSelectionTests(unittest.TestCase):
     def test_alternative_feed_only_falls_back_to_single_feed(self):
         with CaptureStream("stdout") as stdout:
             selected = EchoCloudVideo._select_feeds(
-                ["https://x/hd1.mp4"], alternative_feed_only=True
+                ["https://x/hd1.mp4"], feeds=(2,)
             )
         self.assertEqual(selected, [("https://x/hd1.mp4", 1)])
         self.assertIn("Only one video feed found", stdout.getvalue())
@@ -212,13 +193,13 @@ class FeedSelectionTests(unittest.TestCase):
     def test_alternative_feed_only_accepts_single_url_string(self):
         with CaptureStream("stdout"):
             selected = EchoCloudVideo._select_feeds(
-                "https://x/hd1.mp4", alternative_feed_only=True
+                "https://x/hd1.mp4", feeds=(2,)
             )
         self.assertEqual(selected, [("https://x/hd1.mp4", 1)])
 
     def test_empty_url_list_selects_nothing(self):
         self.assertEqual(
-            EchoCloudVideo._select_feeds([], alternative_feed_only=True), []
+            EchoCloudVideo._select_feeds([], feeds=(2,)), []
         )
 
 
@@ -237,7 +218,7 @@ class DiscoveryTests(unittest.TestCase):
         )
         self.assertEqual(
             video._loop_find_m3u8_url(self.LESSON_URL),
-            self.URL_PREFIX + "hd1.mp4",
+            [self.URL_PREFIX + "hd1.mp4", self.URL_PREFIX + "hd2.mp4"],
         )
 
     def test_from_json_mp4_alternative_feeds_returns_primary_and_secondary(self):
@@ -246,7 +227,7 @@ class DiscoveryTests(unittest.TestCase):
                 [self.URL_PREFIX + "sd1.mp4", self.URL_PREFIX + "hd1.mp4"],
                 [self.URL_PREFIX + "sd2.mp4", self.URL_PREFIX + "hd2.mp4"],
             ),
-            alternative_feeds=True,
+            feeds=(1, 2),
         )
         self.assertEqual(
             video._loop_find_m3u8_url(self.LESSON_URL),
@@ -259,21 +240,21 @@ class DiscoveryTests(unittest.TestCase):
                 [self.URL_PREFIX + "sd1.mp4", self.URL_PREFIX + "hd1.mp4"],
                 [self.URL_PREFIX + "sd2.mp4", self.URL_PREFIX + "hd2.mp4"],
             ),
-            alternative_feed_only=True,
+            feeds=(2,),
         )
         candidates = video._loop_find_m3u8_url(self.LESSON_URL)
         self.assertEqual(
             candidates, [self.URL_PREFIX + "hd1.mp4", self.URL_PREFIX + "hd2.mp4"]
         )
         self.assertEqual(
-            EchoCloudVideo._select_feeds(candidates, alternative_feed_only=True),
+            EchoCloudVideo._select_feeds(candidates, feeds=(2,)),
             [(self.URL_PREFIX + "hd2.mp4", 2)],
         )
 
     def test_from_json_mp4_alternative_modes_single_feed_returns_primary(self):
         for kwargs in (
-            {"alternative_feeds": True},
-            {"alternative_feed_only": True},
+            {"feeds": (1, 2)},
+            {"feeds": (2,)},
         ):
             video = make_cloud_video(
                 video_json=make_video_json([self.URL_PREFIX + "hd1.mp4"]),
@@ -289,7 +270,7 @@ class DiscoveryTests(unittest.TestCase):
             video_json=make_video_json(
                 [self.URL_PREFIX + "hd1.mp4"], secondary_urls=[]
             ),
-            alternative_feed_only=True,
+            feeds=(2,),
         )
         self.assertEqual(
             video._loop_find_m3u8_url(self.LESSON_URL),
@@ -303,7 +284,7 @@ class DiscoveryTests(unittest.TestCase):
             self.URL_PREFIX + "s3_av.m3u8",
             self.URL_PREFIX + "s4_av.m3u8",
         ]
-        expected = sorted(urls, reverse=True)[:2]
+        expected = sorted(urls, reverse=True)
         page_orders = [
             urls,
             list(reversed(urls)),
@@ -321,7 +302,7 @@ class DiscoveryTests(unittest.TestCase):
                 [(expected[0], None)],
             )
             self.assertEqual(
-                EchoCloudVideo._select_feeds(discovered, alternative_feed_only=True),
+                EchoCloudVideo._select_feeds(discovered, feeds=(2,)),
                 [(expected[1], 2)],
             )
 
@@ -340,14 +321,14 @@ class DiscoveryTests(unittest.TestCase):
         discovered = video._loop_find_m3u8_url(self.LESSON_URL)
         self.assertEqual(
             discovered,
-            [self.URL_PREFIX + "s10_av.m3u8", self.URL_PREFIX + "s9_av.m3u8"],
+            [self.URL_PREFIX + n for n in ("s10_av.m3u8", "s9_av.m3u8", "s2_av.m3u8", "s1_av.m3u8")],
         )
         self.assertEqual(
             EchoCloudVideo._select_feeds(discovered),
             [(self.URL_PREFIX + "s10_av.m3u8", None)],
         )
         self.assertEqual(
-            EchoCloudVideo._select_feeds(discovered, alternative_feed_only=True),
+            EchoCloudVideo._select_feeds(discovered, feeds=(2,)),
             [(self.URL_PREFIX + "s9_av.m3u8", 2)],
         )
 
@@ -368,12 +349,12 @@ class DiscoveryTests(unittest.TestCase):
                 [(self.URL_PREFIX + "hd1.mp4", None)],
             )
             self.assertEqual(
-                EchoCloudVideo._select_feeds(discovered, alternative_feeds=True),
+                EchoCloudVideo._select_feeds(discovered, feeds=(1, 2)),
                 [(self.URL_PREFIX + "hd1.mp4", 1)],
             )
             with CaptureStream("stdout") as stdout:
                 selected = EchoCloudVideo._select_feeds(
-                    discovered, alternative_feed_only=True
+                    discovered, feeds=(2,)
                 )
             self.assertEqual(selected, [(self.URL_PREFIX + "hd1.mp4", 1)])
             self.assertIn("Only one video feed found", stdout.getvalue())
@@ -395,11 +376,11 @@ class DiscoveryTests(unittest.TestCase):
             [(self.URL_PREFIX + "hd1.mp4", None)],
         )
         self.assertEqual(
-            EchoCloudVideo._select_feeds(discovered, alternative_feeds=True),
+            EchoCloudVideo._select_feeds(discovered, feeds=(1, 2)),
             [(self.URL_PREFIX + "hd1.mp4", 1), (self.URL_PREFIX + "hd2.mp4", 2)],
         )
         self.assertEqual(
-            EchoCloudVideo._select_feeds(discovered, alternative_feed_only=True),
+            EchoCloudVideo._select_feeds(discovered, feeds=(2,)),
             [(self.URL_PREFIX + "hd2.mp4", 2)],
         )
 
@@ -412,7 +393,7 @@ class DiscoveryTests(unittest.TestCase):
         discovered = video._loop_find_m3u8_url(self.LESSON_URL)
         self.assertEqual(
             discovered,
-            [self.URL_PREFIX + "hd1.mp4", self.URL_PREFIX + "hd2.mp4"],
+            [self.URL_PREFIX + n for n in ("hd1.mp4", "hd2.mp4", "hd10.mp4")],
         )
 
     def test_brute_force_mp4_unmatched_urls_keep_sorted_fallback(self):
@@ -424,7 +405,7 @@ class DiscoveryTests(unittest.TestCase):
         discovered = video._loop_find_m3u8_url(self.LESSON_URL)
         self.assertEqual(
             discovered,
-            [self.URL_PREFIX + "a.mp4", self.URL_PREFIX + "b.mp4"],
+            [self.URL_PREFIX + n for n in ("a.mp4", "b.mp4", "c.mp4")],
         )
 
     def test_brute_force_mp4_mixed_page_keeps_sorted_fallback(self):
@@ -447,7 +428,7 @@ class DiscoveryTests(unittest.TestCase):
                 [(self.URL_PREFIX + "hd1.mp4", None)],
             )
             self.assertEqual(
-                EchoCloudVideo._select_feeds(discovered, alternative_feeds=True),
+                EchoCloudVideo._select_feeds(discovered, feeds=(1, 2)),
                 [
                     (self.URL_PREFIX + "hd1.mp4", 1),
                     (self.URL_PREFIX + "slides.mp4", 2),
@@ -463,15 +444,14 @@ class DiscoveryTests(unittest.TestCase):
         discovered = video._loop_find_m3u8_url(self.LESSON_URL)
         self.assertEqual(
             discovered,
-            [self.URL_PREFIX + "hd1.mp4", self.URL_PREFIX + "hd2.mp4"],
+            [self.URL_PREFIX + n for n in ("hd1.mp4", "hd2.mp4", "slides.mp4")],
         )
 
 
 class DownloadFilenameTests(unittest.TestCase):
-    def make_video(self, urls, alternative_feeds=False, alternative_feed_only=False):
+    def make_video(self, urls, feeds=None):
         video = make_cloud_video(
-            alternative_feeds=alternative_feeds,
-            alternative_feed_only=alternative_feed_only,
+            feeds=feeds,
         )
         video._url = urls
         video.download_single = RecordingDownloadSingle()
@@ -486,7 +466,7 @@ class DownloadFilenameTests(unittest.TestCase):
 
     def test_alternative_feeds_downloads_both_with_numbered_filenames(self):
         video = self.make_video(
-            ["https://x/hd1.mp4", "https://x/hd2.mp4"], alternative_feeds=True
+            ["https://x/hd1.mp4", "https://x/hd2.mp4"], feeds=(1, 2)
         )
         self.assertEqual(
             download_and_get_calls(self, video),
@@ -498,7 +478,7 @@ class DownloadFilenameTests(unittest.TestCase):
 
     def test_alternative_feed_only_downloads_second_feed_as_number_two(self):
         video = self.make_video(
-            ["https://x/hd1.mp4", "https://x/hd2.mp4"], alternative_feed_only=True
+            ["https://x/hd1.mp4", "https://x/hd2.mp4"], feeds=(2,)
         )
         self.assertEqual(
             download_and_get_calls(self, video),
@@ -506,7 +486,7 @@ class DownloadFilenameTests(unittest.TestCase):
         )
 
     def test_alternative_feed_only_single_feed_falls_back_to_number_one(self):
-        video = self.make_video(["https://x/hd1.mp4"], alternative_feed_only=True)
+        video = self.make_video(["https://x/hd1.mp4"], feeds=(2,))
         self.assertEqual(
             download_and_get_calls(self, video),
             [("https://x/hd1.mp4", "Lecture 1 [title]1")],
@@ -518,7 +498,7 @@ class DownloadFilenameTests(unittest.TestCase):
                 ["https://x/sd1.mp4", "https://x/hd1.mp4"],
                 ["https://x/sd2.mp4", "https://x/hd2.mp4"],
             ),
-            alternative_feed_only=True,
+            feeds=(2,),
         )
         video._url = video._loop_find_m3u8_url(
             "https://echo360.org/lesson/00000000-0000-0000-0000-000000000000/classroom"

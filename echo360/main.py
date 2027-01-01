@@ -36,6 +36,18 @@ def try_parse_date(date_string, fmt):
         sys.exit(1)
 
 
+def parse_feeds(value):
+    if value == "all":
+        return value
+    try:
+        feeds = tuple(sorted(set(int(number) for number in value.split(","))))
+        if not feeds or feeds[0] < 1:
+            raise ValueError()
+        return feeds
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected positive feed numbers or 'all'")
+
+
 def handle_args():
     parser = argparse.ArgumentParser(description="Download lectures from  portal.")
     parser.add_argument(
@@ -153,24 +165,19 @@ def handle_args():
     )
     feed_option = parser.add_mutually_exclusive_group(required=False)
     feed_option.add_argument(
-        "--alternative_feeds",
-        "-a",
-        action="store_true",
-        default=False,
-        dest="alternative_feeds",
-        help="Download first two video feeds. Since some university have multiple \
-                video feeds, with this option on the downloader will also try to download \
-                the second video, which could be the alternative feed. Might only work on \
-                some 'echo360.org' hosts.",
+        "--feeds",
+        type=parse_feeds,
+        default=None,
+        metavar="FEEDS",
+        help="Select video feeds by number (e.g. 2, 1,2) or all. Defaults to feed 1.",
     )
     feed_option.add_argument(
-        "--alternative_feed_only",
-        action="store_true",
-        default=False,
-        dest="alternative_feed_only",
-        help="Download only the second video feed instead of both. If a lecture only \
-                has one feed, that feed is downloaded. Might only work on some \
-                'echo360.org' hosts.",
+        "--alternative_feeds",
+        "-a",
+        action="store_const",
+        const=(1, 2),
+        dest="feeds",
+        help="Alias for --feeds 1,2.",
     )
     parser.add_argument(
         "--transcripts",
@@ -278,8 +285,7 @@ def handle_args():
         args["interactive"],
         args["enable_degbug"],
         not args["auto"],
-        args["alternative_feeds"],
-        args["alternative_feed_only"],
+        args["feeds"],
         args["echo360cloud"],
         args["persistent_session"],
         args["download_transcripts"],
@@ -302,8 +308,7 @@ def main():
         interactive_mode,
         enable_degbug,
         manual,
-        alternative_feeds,
-        alternative_feed_only,
+        feeds,
         usingEcho360Cloud,
         persistent_session,
         download_transcripts,
@@ -387,9 +392,8 @@ def main():
         course = EchoCloudCourse(
             course_uuid,
             course_hostname,
-            alternative_feeds,
+            feeds=feeds,
             skip_video_discovery=transcripts_only,
-            alternative_feed_only=alternative_feed_only,
         )
     else:
         # import it here for monkey patching gevent, to fix the followings:
